@@ -1,5 +1,9 @@
 # Changelog — hello-kitty-island-adventure
 
+## v0.2.4 — 2026-12-14
+
+- Handle termination during service restarts. Allow active requests up to six seconds to finish. Long-lived connections can close at the deadline.
+
 ## v0.2.2 — 2026-11-05
 
 - docs: `docs/erasure.md` records why account erasure (openpak/prds#120) is not implemented: `hk_saves` and `hk_invites` are keyed by a per-process hash of an unvalidated Sunblink bearer, so nothing ties them to an OpenPak account. No code change.

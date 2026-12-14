@@ -51,6 +51,8 @@ func envOr(key, def string) string {
 }
 
 func main() {
+	listeners := newHTTPGroup()
+	defer listeners.stop()
 	flag.Parse()
 	url := os.Getenv("HELLOKITTY_DATABASE_URL")
 	if url == "" {
@@ -64,15 +66,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	go func() {
+	{
 		h := http.NewServeMux()
 		h.HandleFunc("/healthz", s.health)
 		h.HandleFunc("/health", s.health)
 		log.Printf("[hellokitty] health on %s", *healthAddr)
-		log.Fatal(http.ListenAndServe(*healthAddr, h))
-	}()
+		listeners.listen(&http.Server{Addr: *healthAddr, Handler: h})
+	}
 	log.Printf("[hellokitty] serving HTTP on %s", *addr)
-	log.Fatal(http.ListenAndServe(*addr, s))
+	listeners.listen(&http.Server{Addr: *addr, Handler: s})
+	listeners.wait()
 }
 
 func (s *server) health(w http.ResponseWriter, _ *http.Request) {

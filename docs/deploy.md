@@ -33,3 +33,9 @@ and `-data /data`.
 
 Unknown routes log their body and answer `{}`, uploads are kept in Postgres, and `-settings`
 serves a captured `servers/settings` verbatim, so a real session is easy to capture.
+
+## Process termination
+
+Send `SIGTERM` or `SIGINT` and allow at least ten seconds before forcing a stop.
+Allow active requests up to six seconds to finish. Long-lived connections can close at the deadline.
+Check the service logs before retrying interrupted writes.
