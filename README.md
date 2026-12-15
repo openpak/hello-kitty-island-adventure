@@ -13,9 +13,11 @@ OpenPak's Hello Kitty Island Adventure Server.
 
 | Host | What | Served by |
 | --- | --- | --- |
-| `*.execute-api.us-east-1.amazonaws.com` (3 Sunblink deployments) | Invite codes, cloud saves, boot settings, support, session tokens | this repo (`hellokittyd`) |
-| `minsc.sunblink.io` | Same first-party API | this repo (`hellokittyd`) |
-| Photon Realtime | 2-player sessions (Netcode-over-Photon rooms) | [`photon`](https://github.com/openpak/photon) |
+| `shlax276jb.execute-api.us-east-1.amazonaws.com` (`/prod`) | 2-player invite-code rendezvous (`invitecode/*`) | this repo (`hellokittyd`) |
+| `minsc.sunblink.io` (`/prod`) | Cloud saves (`savegames/*`) | this repo (`hellokittyd`) |
+| `gkbkwtb0ad.execute-api.us-east-1.amazonaws.com` (`/prod`) | Support endpoints (`support/*`) | this repo (`hellokittyd`) |
+| `61cg23vc38.execute-api.us-east-1.amazonaws.com` (`/live`) | Analytics (`/applications/*/events`) | this repo (`hellokittyd`) |
+| Photon Realtime (`ns.photonengine.io`, UDP) | 2-player sessions (Netcode-over-Photon rooms) | [`photon`](https://github.com/openpak/photon) |
 | Unity Gaming Services (`player-auth`, `relay-allocations`, `qos-discovery`, `social`) | Auth, Relay transport, QoS, social | [`ugs`](https://github.com/openpak/ugs) |
 
 Not NEX, not PlayFab: the build carries neither (see [protocol](docs/protocol.md)).

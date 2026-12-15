@@ -16,11 +16,24 @@ import (
 )
 
 const schema = `CREATE TABLE IF NOT EXISTS hk_invites (
-	code       text PRIMARY KEY,
-	host_tag   text NOT NULL,
-	expires_at timestamptz NOT NULL
+	code              text PRIMARY KEY,
+	host_tag          text NOT NULL,
+	expires_at        timestamptz NOT NULL,
+	invite_id         text NOT NULL DEFAULT '',
+	app               text NOT NULL DEFAULT '',
+	scope             text NOT NULL DEFAULT '',
+	payload           bytea NOT NULL DEFAULT ''::bytea,
+	type_name         text NOT NULL DEFAULT '',
+	use_common_suffix boolean NOT NULL DEFAULT false
 );
+ALTER TABLE hk_invites ADD COLUMN IF NOT EXISTS invite_id text NOT NULL DEFAULT '';
+ALTER TABLE hk_invites ADD COLUMN IF NOT EXISTS app text NOT NULL DEFAULT '';
+ALTER TABLE hk_invites ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT '';
+ALTER TABLE hk_invites ADD COLUMN IF NOT EXISTS payload bytea NOT NULL DEFAULT ''::bytea;
+ALTER TABLE hk_invites ADD COLUMN IF NOT EXISTS type_name text NOT NULL DEFAULT '';
+ALTER TABLE hk_invites ADD COLUMN IF NOT EXISTS use_common_suffix boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS hk_invites_expires ON hk_invites (expires_at);
+CREATE INDEX IF NOT EXISTS hk_invites_id ON hk_invites (invite_id) WHERE invite_id <> '';
 CREATE TABLE IF NOT EXISTS hk_saves (
 	name       text PRIMARY KEY,
 	tag        text NOT NULL,
@@ -28,13 +41,27 @@ CREATE TABLE IF NOT EXISTS hk_saves (
 	created_at timestamptz NOT NULL DEFAULT now()
 )`
 
+// inviteRecord is the persisted row for one allocated invite code.
+type inviteRecord struct {
+	code            string
+	id              string
+	hostTag         string
+	app             string
+	scope           string
+	payload         []byte
+	typeName        string
+	useCommonSuffix bool
+	expires         time.Time
+}
+
 // store is what the handlers keep their state in.
 type store interface {
 	// putInvite stores a fresh code; false means the code is taken (still live).
-	putInvite(ctx context.Context, code, hostTag string, expires time.Time) (bool, error)
-	// getInvite returns a live code's host and expiry; expired codes are dropped.
-	getInvite(ctx context.Context, code string) (hostTag string, expires time.Time, ok bool, err error)
-	delInvite(ctx context.Context, code string) error
+	putInvite(ctx context.Context, rec inviteRecord) (bool, error)
+	// getInvite returns a live code's record; expired codes are dropped.
+	getInvite(ctx context.Context, code string) (inviteRecord, bool, error)
+	// delInvite deletes an invite by human-readable code and/or server-issued id.
+	delInvite(ctx context.Context, code, id string) error
 	putSave(ctx context.Context, name, tag string, body []byte) error
 	// latestSave is the most recent blob by name; ok false when there is none.
 	latestSave(ctx context.Context) ([]byte, bool, error)
@@ -72,11 +99,25 @@ func openStore(ctx context.Context, url string) (*pgStore, error) {
 	return &pgStore{pool}, nil
 }
 
-func (p *pgStore) putInvite(ctx context.Context, code, hostTag string, expires time.Time) (bool, error) {
+func (p *pgStore) putInvite(ctx context.Context, rec inviteRecord) (bool, error) {
 	// An expired row under the same code is replaced; a live one makes the code taken.
-	tag, err := p.pool.Exec(ctx, `INSERT INTO hk_invites (code, host_tag, expires_at) VALUES ($1,$2,$3)
-		ON CONFLICT (code) DO UPDATE SET host_tag = EXCLUDED.host_tag, expires_at = EXCLUDED.expires_at
-		WHERE hk_invites.expires_at <= now()`, code, hostTag, expires)
+	payload := rec.payload
+	if payload == nil {
+		payload = []byte{}
+	}
+	tag, err := p.pool.Exec(ctx, `INSERT INTO hk_invites (code, host_tag, expires_at, invite_id, app, scope, payload, type_name, use_common_suffix)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (code) DO UPDATE SET
+			host_tag = EXCLUDED.host_tag,
+			expires_at = EXCLUDED.expires_at,
+			invite_id = EXCLUDED.invite_id,
+			app = EXCLUDED.app,
+			scope = EXCLUDED.scope,
+			payload = EXCLUDED.payload,
+			type_name = EXCLUDED.type_name,
+			use_common_suffix = EXCLUDED.use_common_suffix
+		WHERE hk_invites.expires_at <= now()`,
+		rec.code, rec.hostTag, rec.expires, rec.id, rec.app, rec.scope, payload, rec.typeName, rec.useCommonSuffix)
 	if err != nil {
 		return false, err
 	}
@@ -85,26 +126,39 @@ func (p *pgStore) putInvite(ctx context.Context, code, hostTag string, expires t
 	return tag.RowsAffected() == 1, nil
 }
 
-func (p *pgStore) getInvite(ctx context.Context, code string) (string, time.Time, bool, error) {
-	var host string
-	var exp time.Time
-	err := p.pool.QueryRow(ctx, `SELECT host_tag, expires_at FROM hk_invites WHERE code = $1`, code).Scan(&host, &exp)
+func (p *pgStore) getInvite(ctx context.Context, code string) (inviteRecord, bool, error) {
+	var rec inviteRecord
+	rec.code = code
+	err := p.pool.QueryRow(ctx, `SELECT host_tag, expires_at, invite_id, app, scope, payload, type_name, use_common_suffix
+		FROM hk_invites WHERE code = $1`, code).Scan(
+		&rec.hostTag, &rec.expires, &rec.id, &rec.app, &rec.scope, &rec.payload, &rec.typeName, &rec.useCommonSuffix)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", time.Time{}, false, nil
+		return inviteRecord{}, false, nil
 	}
 	if err != nil {
-		return "", time.Time{}, false, err
+		return inviteRecord{}, false, err
 	}
-	if time.Now().After(exp) {
-		_ = p.delInvite(ctx, code)
-		return "", time.Time{}, false, nil
+	if time.Now().After(rec.expires) {
+		_ = p.delInvite(ctx, code, "")
+		return inviteRecord{}, false, nil
 	}
-	return host, exp, true, nil
+	return rec, true, nil
 }
 
-func (p *pgStore) delInvite(ctx context.Context, code string) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM hk_invites WHERE code = $1`, code)
-	return err
+func (p *pgStore) delInvite(ctx context.Context, code, id string) error {
+	switch {
+	case code != "" && id != "":
+		_, err := p.pool.Exec(ctx, `DELETE FROM hk_invites WHERE code = $1 OR invite_id = $2`, code, id)
+		return err
+	case code != "":
+		_, err := p.pool.Exec(ctx, `DELETE FROM hk_invites WHERE code = $1`, code)
+		return err
+	case id != "":
+		_, err := p.pool.Exec(ctx, `DELETE FROM hk_invites WHERE invite_id = $1`, id)
+		return err
+	default:
+		return nil
+	}
 }
 
 func (p *pgStore) putSave(ctx context.Context, name, tag string, body []byte) error {

@@ -11,39 +11,50 @@ import (
 // memStore is the store for handler tests; production only uses Postgres (store.go).
 type memStore struct {
 	mu      sync.Mutex
-	invites map[string]invite
+	invites map[string]inviteRecord
 	saves   map[string][]byte
 }
 
 func newMemStore() *memStore {
-	return &memStore{invites: map[string]invite{}, saves: map[string][]byte{}}
+	return &memStore{invites: map[string]inviteRecord{}, saves: map[string][]byte{}}
 }
 
-func (m *memStore) putInvite(_ context.Context, code, host string, exp time.Time) (bool, error) {
+func (m *memStore) putInvite(_ context.Context, rec inviteRecord) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old, ok := m.invites[code]; ok && time.Now().Before(old.expires) {
+	if old, ok := m.invites[rec.code]; ok && time.Now().Before(old.expires) {
 		return false, nil
 	}
-	m.invites[code] = invite{host, exp}
+	rec.payload = append([]byte(nil), rec.payload...)
+	m.invites[rec.code] = rec
 	return true, nil
 }
 
-func (m *memStore) getInvite(_ context.Context, code string) (string, time.Time, bool, error) {
+func (m *memStore) getInvite(_ context.Context, code string) (inviteRecord, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inv, ok := m.invites[code]
 	if !ok || time.Now().After(inv.expires) {
 		delete(m.invites, code)
-		return "", time.Time{}, false, nil
+		return inviteRecord{}, false, nil
 	}
-	return inv.hostTag, inv.expires, true, nil
+	inv.payload = append([]byte(nil), inv.payload...)
+	return inv, true, nil
 }
 
-func (m *memStore) delInvite(_ context.Context, code string) error {
+func (m *memStore) delInvite(_ context.Context, code, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.invites, code)
+	if code != "" {
+		delete(m.invites, code)
+	}
+	if id != "" {
+		for k, v := range m.invites {
+			if v.id == id {
+				delete(m.invites, k)
+			}
+		}
+	}
 	return nil
 }
 

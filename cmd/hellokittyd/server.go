@@ -63,7 +63,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host = host[:i]
 	}
 	if !sunblinkHosts[host] {
-		log.Printf("[hellokitty] !! unknown host %s%s", r.Host, r.URL.RequestURI())
+		log.Printf("[hellokitty] !! unknown host %s%s", r.Host, r.URL.Path)
 		http.NotFound(w, r)
 		return
 	}
@@ -73,7 +73,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := stripStage(r.URL.Path)
-	log.Printf("[hellokitty] <- %s %s%s len=%d", r.Method, host, r.URL.RequestURI(), len(body))
+	log.Printf("[hellokitty] <- %s %s%s q=%s len=%d", r.Method, host, r.URL.Path, tagQuery(r), len(body))
 	switch {
 	case path == "servers/settings":
 		s.serveSettings(w, r)

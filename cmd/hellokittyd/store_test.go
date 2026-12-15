@@ -30,10 +30,10 @@ func TestStateSurvivesRestartInPostgres(t *testing.T) {
 	}
 	a := open(time.Minute)
 	a.db.(*pgStore).pool.Exec(ctx, `DELETE FROM hk_invites; DELETE FROM hk_saves`)
-	w := serve(a, gwHost, "/prod/invitecode/allocate", "")
-	var got struct{ Code string }
+	w := serve(a, gwHost, "/prod/invitecode/allocate", sampleAlloc)
+	var got inviteCodeResponse
 	json.Unmarshal(w.Body.Bytes(), &got)
-	if got.Code == "" {
+	if got.HumanReadableCode == "" || got.ID == "" {
 		t.Fatalf("allocate: %d %s", w.Code, w.Body.String())
 	}
 	short := serve(a, gwHost, "/prod/savegames/upload", `{"slot":1}`)
@@ -41,8 +41,13 @@ func TestStateSurvivesRestartInPostgres(t *testing.T) {
 		t.Fatalf("upload: %d", short.Code)
 	}
 	b := open(time.Minute) // restart: a new server on a new pool
-	if w := serve(b, gwHost, "/prod/invitecode/resolve?code="+got.Code, ""); w.Code != 200 {
+	w = serve(b, gwHost, "/prod/invitecode/resolve?human-readable-code="+got.HumanReadableCode+"&app=hkia&scope=switch", "")
+	if w.Code != 200 {
 		t.Fatalf("code lost on restart: %d", w.Code)
+	}
+	var resolved inviteData
+	if err := json.Unmarshal(w.Body.Bytes(), &resolved); err != nil || resolved.DataType == nil || resolved.DataType.TypeName != "Sunblink.GameSession.PhotonGameSessionInviteCodeData" {
+		t.Fatalf("invite payload lost on restart: %s", w.Body.String())
 	}
 	if w := serve(b, gwHost, "/prod/savegames/get", ""); w.Code != 200 || w.Body.String() != `{"slot":1}` {
 		t.Fatalf("save lost on restart: %d %q", w.Code, w.Body.String())
@@ -50,11 +55,11 @@ func TestStateSurvivesRestartInPostgres(t *testing.T) {
 	// The TTL is kept in the database: a code past its expiry stops resolving after a restart too.
 	exp := open(time.Millisecond)
 	w = serve(exp, gwHost, "/prod/invitecode/allocate", "")
-	var old struct{ Code string }
+	var old inviteCodeResponse
 	json.Unmarshal(w.Body.Bytes(), &old)
 	time.Sleep(20 * time.Millisecond)
 	c := open(time.Minute)
-	if w := serve(c, gwHost, "/prod/invitecode/resolve?code="+old.Code, ""); w.Code != http.StatusNotFound {
+	if w := serve(c, gwHost, "/prod/invitecode/resolve?human-readable-code="+old.HumanReadableCode, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("expired code resolves: %d", w.Code)
 	}
 	serve(c, gwHost, "/prod/savegames/delete", "")

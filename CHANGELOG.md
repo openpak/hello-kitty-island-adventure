@@ -1,5 +1,14 @@
 # Changelog — hello-kitty-island-adventure
 
+## v0.3.0 — 2026-12-15
+
+- Implement the real OpenAPI-generated `Sunblink.Backend.InviteCodeService` wire contract extracted from the Switch build (`010027901C89C000`):
+  - `POST /prod/invitecode/allocate` parses `InviteCodeRequest` (`expiration_time_seconds`, `data.{app,scope,data,data-type.{type-name,use-common-suffix}}`), persists the host's opaque invite payload and type metadata in Postgres (`hk_invites`), and responds with `InviteCodeResponse` (`server-time-utc` in ISO-8601 UTC `"o"` format, UUID `id`, and 6-char `human_readable_code`).
+  - `GET /prod/invitecode/resolve` reads `human-readable-code`, `app`, and `scope` query params and returns `InviteData` (`server-time-utc`, `app`, `scope`, verbatim `data`, and `data-type`), or `404` on unknown/expired/mismatched entries.
+  - `DELETE`/`POST /prod/invitecode/dispose` deletes by `human-readable-code` and/or `id`.
+- Redact query strings (`tagQuery`) in request access logs so raw invite codes and IDs are never logged.
+- Document verified host-to-service mapping and Photon Realtime UDP + Switch NSA ID token (`zz_token`) authentication in `README.md` and `docs/protocol.md`.
+
 ## v0.2.4 — 2026-12-14
 
 - Handle termination during service restarts. Allow active requests up to six seconds to finish. Long-lived connections can close at the deadline.
