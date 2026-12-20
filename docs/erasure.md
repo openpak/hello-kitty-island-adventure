@@ -8,6 +8,10 @@ This service has no erase endpoint, on purpose: what it keeps cannot be tied to 
 | --- | --- | --- |
 | `hk_saves` | `name`, `tag`, `body`, `created_at` | `name` = timestamp + `tag` |
 | `hk_invites` | `code`, `host_tag`, `expires_at` | `code` |
+| `hk_cabin_screenshots` | `id`, `owner_pubkey`, `content_type`, `upload_token`, `data`, `uploaded`, `created_at` | `id` (save-local Ed25519 `owner_pubkey`, no OpenPak account id) |
+| `hk_cabin_layouts` | `id`, `share_code`, `owner_pubkey`, `layout_title`, ... | `id` / `share_code` (owner self-deletes via signed `deleteOwned`) |
+| `hk_cabin_reports` | `id`, `share_code`, `reporter_pubkey`, `reason`, `created_at` | `id` |
+| `hk_support_offers` | `code`, `mode`, `payload_data`, `expires_at` | `code` (24h TTL) |
 
 `tag` / `host_tag` is a keyed hash (HMAC-SHA256, truncated to 3 bytes) of the opaque
 `Authorization` bearer string the client sends to Sunblink's endpoints. Three facts make it

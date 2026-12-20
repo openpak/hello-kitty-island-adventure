@@ -1,5 +1,15 @@
 # Changelog — hello-kitty-island-adventure
 
+## v0.4.0 — 2026-12-20
+
+- Add full `Sunblink.Backend.CabinsService` v1 support for HKIA v3.x / v3.1.8 (`https://minoc.sunblink.io/prod/cabins`):
+  - Allowlist `minoc.sunblink.io` alongside the existing four Sunblink/AWS hosts.
+  - Implement Ed25519 request-signature verification (`x-public-key`, `x-signature`) with owner enforcement on `updateOwned` and `deleteOwned`.
+  - Implement `GET /prod/cabins/v1/checkHealth`, `POST /v1/screenshots/prepare`, `PUT /v1/screenshots/upload/{id}`, `GET /v1/screenshots/{id}`, `POST /v1/layouts/create`, `POST /v1/layouts/getByCode`, `POST /v1/layouts/listByIds`, `POST /v1/layouts/copy`, `POST /v1/layouts/updateOwned`, `POST /v1/layouts/deleteOwned`, and `POST /v1/layouts/reportByCode` backed by Postgres (`hk_cabin_screenshots`, `hk_cabin_layouts`, `hk_cabin_reports`).
+- Implement real `Sunblink.Backend.SupportService` responses (`send-device-logs` returning required `human_readable_log_id`, Postgres-backed `offer-save-data` with `S1`-prefixed codes, and one-time `claim-save-data` returning `SaveDataPayload` for both `SaveState` and `ItemGrant`), plus `POST /internal/v1/rewards/claim-code` on `:23601` (`X-Internal-Key` / `HELLOKITTY_INTERNAL_KEY`) issuing Base64-encoded `SaveDataItemGrant` codes for OpenPak Rewards cosmetics.
+- Return `GameEventSuccessResponse` (`FailedRecordCount`, `Events`, `Total`) from `Sunblink.Backend.Analytics` (`/live/applications/{applicationId}/events`).
+- Default `HKIA_PHOTON_APPID` in `builtinSettings()` to the verified Switch AppId `e13ef260-0318-4b36-8a4d-1dbc151f75f3`.
+
 ## v0.3.0 — 2026-12-15
 
 - Implement the real OpenAPI-generated `Sunblink.Backend.InviteCodeService` wire contract extracted from the Switch build (`010027901C89C000`):

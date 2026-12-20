@@ -13,15 +13,18 @@ HELLOKITTY_DATABASE_URL=postgres://... go run ./cmd/hellokittyd -settings ./sett
 | `HELLOKITTY_DATABASE_URL` | required: Postgres for invite codes (with their TTL) and cloud saves |
 | `-settings` | a `servers/settings` JSON to serve instead of the built-in one |
 | `-code-ttl` | invite-code lifetime (default `5m`) |
-| `HKIA_PHOTON_APPID` / `HKIA_PHOTON_REGION` | Photon pointers in the built-in settings |
+| `HKIA_PHOTON_APPID` / `HKIA_PHOTON_REGION` | Photon pointers in the built-in settings (default AppId `e13ef260-0318-4b36-8a4d-1dbc151f75f3`) |
+| `CABINS_PUBLIC_BASE_URL` | optional public base URL for CabinsService upload/screenshot links (defaults to `https://<Host>/prod/cabins`) |
+| `HELLOKITTY_INTERNAL_KEY` | optional shared key for `POST /internal/v1/rewards/claim-code` on `:23601` (issues one-time `S1` Support Codes for OpenPak Rewards cosmetics) |
 | `PHOTON_URL` | Photon service base for the health report (default `http://127.0.0.1:8080`) |
 | `UGS_URL` | UGS service base for the health report (default `http://127.0.0.1:22681`) |
 
 Ports are in [ports.md](ports.md). Logs never carry a token, code, save id
 or account: query values and bodies are tagged per process.
 
-The four first-party hostnames must resolve to this service with TLS
-terminated in front (Traefik); the service only speaks plain HTTP.
+The five first-party hostnames (`shlax276jb...`, `minoc.sunblink.io`, `minsc.sunblink.io`,
+`gkbkwtb0ad...`, `61cg23vc38...`) must resolve to this service with TLS terminated in front
+(Traefik); the service only speaks plain HTTP.
 
 ## Container
 

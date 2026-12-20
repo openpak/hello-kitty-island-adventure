@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -39,7 +40,49 @@ CREATE TABLE IF NOT EXISTS hk_saves (
 	tag        text NOT NULL,
 	body       bytea NOT NULL,
 	created_at timestamptz NOT NULL DEFAULT now()
-)`
+);
+CREATE TABLE IF NOT EXISTS hk_cabin_screenshots (
+	id           bigserial PRIMARY KEY,
+	owner_pubkey text NOT NULL DEFAULT '',
+	content_type text NOT NULL DEFAULT 'image/jpeg',
+	upload_token text NOT NULL DEFAULT '',
+	data         bytea NOT NULL DEFAULT ''::bytea,
+	uploaded     boolean NOT NULL DEFAULT false,
+	created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hk_cabin_layouts (
+	id            bigserial PRIMARY KEY,
+	share_code    text NOT NULL UNIQUE,
+	owner_pubkey  text NOT NULL,
+	layout_title  text NOT NULL DEFAULT '',
+	app_version   text NOT NULL DEFAULT '',
+	dlcs_json     text NOT NULL DEFAULT '[]',
+	floorplan_id  integer NOT NULL DEFAULT 0,
+	model         text NOT NULL DEFAULT '',
+	platform      integer NOT NULL DEFAULT 0,
+	screenshot_id bigint NOT NULL DEFAULT 0,
+	thumbnail_id  bigint NOT NULL DEFAULT 0,
+	tags_json     text NOT NULL DEFAULT '[]',
+	visitors_json text NOT NULL DEFAULT '[]',
+	copy_count    bigint NOT NULL DEFAULT 0,
+	moderated     boolean NOT NULL DEFAULT false,
+	created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hk_cabin_layouts_owner ON hk_cabin_layouts (owner_pubkey);
+CREATE TABLE IF NOT EXISTS hk_cabin_reports (
+	id              bigserial PRIMARY KEY,
+	share_code      text NOT NULL,
+	reporter_pubkey text NOT NULL DEFAULT '',
+	reason          text NOT NULL DEFAULT '',
+	created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hk_support_offers (
+	code         text PRIMARY KEY,
+	mode         text NOT NULL DEFAULT 'SaveState',
+	payload_data text NOT NULL DEFAULT '',
+	expires_at   timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hk_support_offers_expires ON hk_support_offers (expires_at)`
 
 // inviteRecord is the persisted row for one allocated invite code.
 type inviteRecord struct {
@@ -68,6 +111,22 @@ type store interface {
 	saveNames(ctx context.Context) ([]string, error)
 	// delSaves removes the blobs whose name contains tag and returns how many.
 	delSaves(ctx context.Context, tag string) (int, error)
+
+	// CabinsService (minoc.sunblink.io/prod/cabins)
+	prepareCabinScreenshot(ctx context.Context, ownerPubKey, contentType, uploadToken string) (int64, error)
+	storeCabinScreenshotData(ctx context.Context, id int64, contentType string, data []byte) error
+	getCabinScreenshot(ctx context.Context, id int64) (cabinScreenshotRecord, bool, error)
+	createCabinLayout(ctx context.Context, rec cabinLayoutRecord) (cabinLayoutRecord, bool, error)
+	getCabinLayoutByCode(ctx context.Context, code string) (cabinLayoutRecord, bool, error)
+	listCabinLayoutsByIDs(ctx context.Context, ids []int64) ([]cabinLayoutRecord, error)
+	recordCabinLayoutCopy(ctx context.Context, id int64) (bool, error)
+	updateOwnedCabinLayout(ctx context.Context, id int64, ownerPubKey, title string) (bool, error)
+	deleteOwnedCabinLayout(ctx context.Context, id int64, ownerPubKey string) (bool, error)
+	recordCabinReport(ctx context.Context, code, reporterPubKey, reason string) error
+
+	// SupportService (gkbkwtb0ad.execute-api.us-east-1.amazonaws.com/prod/support/*)
+	putSupportOffer(ctx context.Context, rec supportOfferRecord) (bool, error)
+	consumeSupportOffer(ctx context.Context, code string) (supportOfferRecord, bool, error)
 }
 
 type pgStore struct{ pool *pgxpool.Pool }
@@ -197,4 +256,175 @@ func (p *pgStore) delSaves(ctx context.Context, tag string) (int, error) {
 	var t pgconn.CommandTag
 	t, err := p.pool.Exec(ctx, `DELETE FROM hk_saves WHERE position($1 in name) > 0`, tag)
 	return int(t.RowsAffected()), err
+}
+
+func marshalStringList(in []string) string {
+	if in == nil {
+		return "[]"
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func unmarshalStringList(raw string) []string {
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func (p *pgStore) prepareCabinScreenshot(ctx context.Context, ownerPubKey, contentType, uploadToken string) (int64, error) {
+	var id int64
+	err := p.pool.QueryRow(ctx,
+		`INSERT INTO hk_cabin_screenshots (owner_pubkey, content_type, upload_token) VALUES ($1, $2, $3) RETURNING id`,
+		ownerPubKey, contentType, uploadToken).Scan(&id)
+	return id, err
+}
+
+func (p *pgStore) storeCabinScreenshotData(ctx context.Context, id int64, contentType string, data []byte) error {
+	_, err := p.pool.Exec(ctx,
+		`UPDATE hk_cabin_screenshots SET content_type = $2, data = $3, uploaded = true WHERE id = $1`,
+		id, contentType, data)
+	return err
+}
+
+func (p *pgStore) getCabinScreenshot(ctx context.Context, id int64) (cabinScreenshotRecord, bool, error) {
+	var rec cabinScreenshotRecord
+	err := p.pool.QueryRow(ctx,
+		`SELECT id, owner_pubkey, content_type, upload_token, data, uploaded, created_at FROM hk_cabin_screenshots WHERE id = $1`,
+		id).Scan(&rec.id, &rec.ownerPubKey, &rec.contentType, &rec.uploadToken, &rec.data, &rec.uploaded, &rec.createdAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cabinScreenshotRecord{}, false, nil
+	}
+	return rec, err == nil, err
+}
+
+func (p *pgStore) createCabinLayout(ctx context.Context, rec cabinLayoutRecord) (cabinLayoutRecord, bool, error) {
+	err := p.pool.QueryRow(ctx,
+		`INSERT INTO hk_cabin_layouts (share_code, owner_pubkey, layout_title, app_version, dlcs_json, floorplan_id, model, platform, screenshot_id, thumbnail_id, tags_json, visitors_json)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		 ON CONFLICT (share_code) DO NOTHING
+		 RETURNING id, created_at`,
+		rec.shareCode, rec.ownerPubKey, rec.layoutTitle, rec.appVersion,
+		marshalStringList(rec.dlcs), rec.floorplanID, rec.model, rec.platform,
+		rec.screenshotID, rec.thumbnailID, marshalStringList(rec.tags), marshalStringList(rec.visitors),
+	).Scan(&rec.id, &rec.createdAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cabinLayoutRecord{}, false, nil
+	}
+	if err != nil {
+		return cabinLayoutRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+func scanCabinLayout(row pgx.Row) (cabinLayoutRecord, error) {
+	var rec cabinLayoutRecord
+	var dlcsRaw, tagsRaw, visitorsRaw string
+	err := row.Scan(
+		&rec.id, &rec.shareCode, &rec.ownerPubKey, &rec.layoutTitle, &rec.appVersion,
+		&dlcsRaw, &rec.floorplanID, &rec.model, &rec.platform,
+		&rec.screenshotID, &rec.thumbnailID, &tagsRaw, &visitorsRaw,
+		&rec.copyCount, &rec.moderated, &rec.createdAt,
+	)
+	if err != nil {
+		return cabinLayoutRecord{}, err
+	}
+	rec.dlcs = unmarshalStringList(dlcsRaw)
+	rec.tags = unmarshalStringList(tagsRaw)
+	rec.visitors = unmarshalStringList(visitorsRaw)
+	return rec, nil
+}
+
+func (p *pgStore) getCabinLayoutByCode(ctx context.Context, code string) (cabinLayoutRecord, bool, error) {
+	rec, err := scanCabinLayout(p.pool.QueryRow(ctx,
+		`SELECT id, share_code, owner_pubkey, layout_title, app_version, dlcs_json, floorplan_id, model, platform, screenshot_id, thumbnail_id, tags_json, visitors_json, copy_count, moderated, created_at
+		 FROM hk_cabin_layouts WHERE share_code = $1`, code))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cabinLayoutRecord{}, false, nil
+	}
+	return rec, err == nil, err
+}
+
+func (p *pgStore) listCabinLayoutsByIDs(ctx context.Context, ids []int64) ([]cabinLayoutRecord, error) {
+	rows, err := p.pool.Query(ctx,
+		`SELECT id, share_code, owner_pubkey, layout_title, app_version, dlcs_json, floorplan_id, model, platform, screenshot_id, thumbnail_id, tags_json, visitors_json, copy_count, moderated, created_at
+		 FROM hk_cabin_layouts WHERE id = ANY($1) ORDER BY id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []cabinLayoutRecord
+	for rows.Next() {
+		rec, err := scanCabinLayout(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func (p *pgStore) recordCabinLayoutCopy(ctx context.Context, id int64) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE hk_cabin_layouts SET copy_count = copy_count + 1 WHERE id = $1`, id)
+	return tag.RowsAffected() == 1, err
+}
+
+func (p *pgStore) updateOwnedCabinLayout(ctx context.Context, id int64, ownerPubKey, title string) (bool, error) {
+	tag, err := p.pool.Exec(ctx,
+		`UPDATE hk_cabin_layouts SET layout_title = $3 WHERE id = $1 AND owner_pubkey = $2`,
+		id, ownerPubKey, title)
+	return tag.RowsAffected() == 1, err
+}
+
+func (p *pgStore) deleteOwnedCabinLayout(ctx context.Context, id int64, ownerPubKey string) (bool, error) {
+	tag, err := p.pool.Exec(ctx,
+		`DELETE FROM hk_cabin_layouts WHERE id = $1 AND owner_pubkey = $2`,
+		id, ownerPubKey)
+	return tag.RowsAffected() == 1, err
+}
+
+func (p *pgStore) recordCabinReport(ctx context.Context, code, reporterPubKey, reason string) error {
+	_, err := p.pool.Exec(ctx,
+		`INSERT INTO hk_cabin_reports (share_code, reporter_pubkey, reason) VALUES ($1, $2, $3)`,
+		code, reporterPubKey, reason)
+	return err
+}
+
+func (p *pgStore) putSupportOffer(ctx context.Context, rec supportOfferRecord) (bool, error) {
+	tag, err := p.pool.Exec(ctx,
+		`INSERT INTO hk_support_offers (code, mode, payload_data, expires_at) VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (code) DO UPDATE SET
+		   mode = EXCLUDED.mode,
+		   payload_data = EXCLUDED.payload_data,
+		   expires_at = EXCLUDED.expires_at
+		 WHERE hk_support_offers.expires_at <= now()`,
+		rec.code, rec.mode, rec.data, rec.expires)
+	if err != nil {
+		return false, err
+	}
+	_, _ = p.pool.Exec(ctx, `DELETE FROM hk_support_offers WHERE expires_at < now() - interval '1 hour'`)
+	return tag.RowsAffected() == 1, nil
+}
+
+func (p *pgStore) consumeSupportOffer(ctx context.Context, code string) (supportOfferRecord, bool, error) {
+	var rec supportOfferRecord
+	rec.code = code
+	err := p.pool.QueryRow(ctx,
+		`DELETE FROM hk_support_offers WHERE code = $1 RETURNING mode, payload_data, expires_at`, code).Scan(
+		&rec.mode, &rec.data, &rec.expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return supportOfferRecord{}, false, nil
+	}
+	if err != nil {
+		return supportOfferRecord{}, false, err
+	}
+	if time.Now().After(rec.expires) {
+		return supportOfferRecord{}, false, nil
+	}
+	return rec, true, nil
 }

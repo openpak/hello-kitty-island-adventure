@@ -26,14 +26,17 @@ var sunblinkHosts = map[string]bool{
 	"gkbkwtb0ad.execute-api.us-east-1.amazonaws.com": true,
 	"shlax276jb.execute-api.us-east-1.amazonaws.com": true,
 	"minsc.sunblink.io": true,
+	"minoc.sunblink.io": true,
 }
 
 type server struct {
-	db       store
-	settings json.RawMessage
-	invites  *inviteStore
-	photon   *middleware
-	ugs      *middleware
+	db               store
+	settings         json.RawMessage
+	invites          *inviteStore
+	photon           *middleware
+	ugs              *middleware
+	cabinsPublicBase string
+	internalKey      string
 }
 
 func newServer(db store, settingsFile string, ttl time.Duration) (*server, error) {
@@ -49,11 +52,13 @@ func newServer(db store, settingsFile string, ttl time.Duration) (*server, error
 		settings = raw
 	}
 	return &server{
-		db:       db,
-		settings: settings,
-		invites:  newInviteStore(db, ttl),
-		photon:   newMiddleware("photon", envOr("PHOTON_URL", "http://127.0.0.1:8080")),
-		ugs:      newMiddleware("ugs", envOr("UGS_URL", "http://127.0.0.1:22681")),
+		db:               db,
+		settings:         settings,
+		invites:          newInviteStore(db, ttl),
+		photon:           newMiddleware("photon", envOr("PHOTON_URL", "http://127.0.0.1:8080")),
+		ugs:              newMiddleware("ugs", envOr("UGS_URL", "http://127.0.0.1:22681")),
+		cabinsPublicBase: envOr("CABINS_PUBLIC_BASE_URL", ""),
+		internalKey:      os.Getenv("HELLOKITTY_INTERNAL_KEY"),
 	}, nil
 }
 
@@ -91,11 +96,16 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.saveQuery(w, r, body)
 	case path == "savegames/delete":
 		s.saveDelete(w, r, body)
-	case strings.HasPrefix(path, "support/claim-save-data") ||
-		strings.HasPrefix(path, "support/offer-save-data") ||
-		strings.HasPrefix(path, "support/send-device-logs"):
-		logRequest(r, body)
-		writeJSON(w, http.StatusOK, map[string]any{})
+	case strings.HasPrefix(path, "cabins/"):
+		s.handleCabins(w, r, strings.TrimPrefix(path, "cabins/"), body)
+	case path == "support/send-device-logs":
+		s.supportSendDeviceLogs(w, r, body)
+	case path == "support/offer-save-data":
+		s.supportOfferSaveData(w, r, body)
+	case path == "support/claim-save-data":
+		s.supportClaimSaveData(w, r, body)
+	case strings.HasPrefix(path, "applications/") && strings.HasSuffix(path, "/events"):
+		s.analyticsEvents(w, r, body)
 	case strings.HasPrefix(path, "session-token"):
 		// The token flow's shape is still unknown (see docs/protocol.md):
 		// log the call and answer empty so a capture shows what comes next.
@@ -120,12 +130,12 @@ func stripStage(p string) string {
 	return p
 }
 
-// builtinSettings is the provisional servers/settings body: the keys the
-// client reads are still unknown, so it carries the Photon and Relay
-// pointers the RECON says this endpoint hands out, from the environment.
+// builtinSettings serves the verified Switch Photon AppId (read from
+// Sunblink.GameSession.PhotonMultiplayerPlatformTypes.AppId) alongside any
+// operator overrides from the environment.
 func builtinSettings() json.RawMessage {
 	raw, _ := json.Marshal(map[string]any{
-		"photonAppId":  envOr("HKIA_PHOTON_APPID", ""),
+		"photonAppId":  envOr("HKIA_PHOTON_APPID", "e13ef260-0318-4b36-8a4d-1dbc151f75f3"),
 		"photonRegion": envOr("HKIA_PHOTON_REGION", ""),
 		"relayConfig":  map[string]any{},
 	})

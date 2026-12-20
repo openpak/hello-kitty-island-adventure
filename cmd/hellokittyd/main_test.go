@@ -167,7 +167,7 @@ func TestSaveRoundTrip(t *testing.T) {
 
 func TestUnknownRouteIsEmptyJSON(t *testing.T) {
 	s := testServer(t)
-	for _, p := range []string{"/prod/support/send-device-logs", "/live/applications/hkia/events", "/prod/something/new"} {
+	for _, p := range []string{"/prod/something/new", "/prod/session-token/check"} {
 		w := serve(s, supHost, p, `{"a":1}`)
 		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != "{}" {
 			t.Errorf("%s: %d %q", p, w.Code, w.Body.String())

@@ -70,7 +70,8 @@ func main() {
 		h := http.NewServeMux()
 		h.HandleFunc("/healthz", s.health)
 		h.HandleFunc("/health", s.health)
-		log.Printf("[hellokitty] health on %s", *healthAddr)
+		h.HandleFunc("/internal/v1/rewards/claim-code", s.internalClaimCode)
+		log.Printf("[hellokitty] health+internal on %s", *healthAddr)
 		listeners.listen(&http.Server{Addr: *healthAddr, Handler: h})
 	}
 	log.Printf("[hellokitty] serving HTTP on %s", *addr)
